@@ -117,12 +117,6 @@ describe("ReportRepository", () => {
     });
   });
 
-  describe("deleteReport", () => {
-    it("should delete a report without throwing", async () => {
-      await expect(repository.deleteReport(1)).resolves.not.toThrow();
-    });
-  });
-
   describe("save", () => {
     it("should save to disk without throwing", async () => {
       await expect(repository.save()).resolves.not.toThrow();

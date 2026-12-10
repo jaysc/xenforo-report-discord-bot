@@ -73,7 +73,11 @@ describe("ApiClient", () => {
       expect(mockedAxios.get).toHaveBeenCalledWith(
         "https://example.com/api/reports/",
         expect.objectContaining({
-          headers: { "XF-Api-Key": "test-api-key" },
+          headers: {
+            "XF-Api-Key": "test-api-key",
+            Accept: "application/json",
+          },
+          timeout: 10000,
         })
       );
     });
@@ -89,7 +93,7 @@ describe("ApiClient", () => {
       expect(result).toEqual([]);
     });
 
-    it("should return empty array when response has no reports array", async () => {
+    it("should return null when response has no reports array", async () => {
       mockedAxios.get.mockResolvedValue({
         status: 200,
         data: { something: "else" },
@@ -97,7 +101,19 @@ describe("ApiClient", () => {
 
       const result = await client.getReports();
 
-      expect(result).toEqual([]);
+      expect(result).toBeNull();
+    });
+
+    it("should return null for a non-JSON body such as a challenge page", async () => {
+      mockedAxios.get.mockResolvedValue({
+        status: 200,
+        headers: { "content-type": "text/html" },
+        data: "<!DOCTYPE html><html><title>One moment, please...</title></html>",
+      });
+
+      const result = await client.getReports();
+
+      expect(result).toBeNull();
     });
 
     it("should retry on network errors", async () => {
@@ -141,18 +157,18 @@ describe("ApiClient", () => {
 
       const result = await client.getReports();
 
-      expect(result).toEqual([]);
+      expect(result).toBeNull();
       expect(mockedAxios.get).toHaveBeenCalledTimes(1);
     });
 
-    it("should return empty array after max retries exhausted", async () => {
+    it("should return null after max retries exhausted", async () => {
       const networkError = createAxiosError("Network Error");
 
       mockedAxios.get.mockRejectedValue(networkError);
 
       const result = await client.getReports();
 
-      expect(result).toEqual([]);
+      expect(result).toBeNull();
       expect(mockedAxios.get).toHaveBeenCalledTimes(3);
     });
   });

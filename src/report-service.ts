@@ -4,7 +4,8 @@ import { mapReport, Report } from "./report";
 import { ReportRepository } from "./report-repository";
 
 export interface IDiscordBot {
-  sendReport(report: Report): Promise<void>;
+  /** Returns true when the message was delivered. */
+  sendReport(report: Report): Promise<boolean>;
 }
 
 export class ReportService {
@@ -32,6 +33,15 @@ export class ReportService {
    */
   async processReports(notify: boolean): Promise<void> {
     const reportApis = await this.api.getReports();
+
+    // A failed fetch is not "no reports": leave stored state untouched.
+    if (reportApis === null) {
+      console.warn(
+        `[${new Date().toISOString()}] Skipping report sync: the reports API could not be read`
+      );
+      return;
+    }
+
     const activeIds: string[] = [];
     let newReportCount = 0;
     let hasCommentUpdates = false;
@@ -47,10 +57,16 @@ export class ReportService {
         newReportCount++;
 
         if (notify) {
-          await this.discord.sendReport(report);
-          console.log(
-            `[${new Date().toISOString()}] Discord message sent - Report #${report.report_id} reported by ${report.latest_report_comment?.username ?? "unknown"}`
-          );
+          const sent = await this.discord.sendReport(report);
+          if (sent) {
+            console.log(
+              `[${new Date().toISOString()}] Discord message sent - Report #${report.report_id} reported by ${report.latest_report_comment?.username ?? "unknown"}`
+            );
+          } else {
+            console.error(
+              `[${new Date().toISOString()}] Discord notification failed - Report #${report.report_id}`
+            );
+          }
         }
       } else if (this.hasNewComment(existingReport, report)) {
         await this.repository.updateReportComments(report);
@@ -73,12 +89,11 @@ export class ReportService {
   }
 
   private hasNewComment(existingReport: Report, newReport: Report): boolean {
-    if (!existingReport.latest_report_comment || !newReport.latest_report_comment) {
-      return false;
-    }
+    // Compare ids so the first comment on a report (previously none) is stored,
+    // and a removed latest comment is detected too.
     return (
-      existingReport.latest_report_comment.report_comment_id !==
-      newReport.latest_report_comment.report_comment_id
+      existingReport.latest_report_comment?.report_comment_id !==
+      newReport.latest_report_comment?.report_comment_id
     );
   }
 }

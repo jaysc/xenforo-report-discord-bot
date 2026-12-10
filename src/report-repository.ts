@@ -31,24 +31,18 @@ export class ReportRepository {
   }
 
   async updateReportComments(report: Report): Promise<void> {
-    await this.db.delete(`/${report.report_id}/report_comment`);
+    await this.safeDelete(`/${report.report_id}/report_comment`);
     await this.db.push(
       `/${report.report_id}/report_comment`,
       report.report_comment
     );
 
-    await this.db.delete(`/${report.report_id}/latest_report_comment`);
-    await this.db.push(
-      `/${report.report_id}/latest_report_comment`,
-      report.latest_report_comment
-    );
-  }
-
-  async deleteReport(reportId: number): Promise<void> {
-    try {
-      await this.db.delete(`/${reportId}`);
-    } catch {
-      // Report may not exist, ignore
+    await this.safeDelete(`/${report.report_id}/latest_report_comment`);
+    if (report.latest_report_comment) {
+      await this.db.push(
+        `/${report.report_id}/latest_report_comment`,
+        report.latest_report_comment
+      );
     }
   }
 
@@ -72,5 +66,13 @@ export class ReportRepository {
 
   async save(): Promise<void> {
     await this.db.save();
+  }
+
+  private async safeDelete(path: string): Promise<void> {
+    try {
+      await this.db.delete(path);
+    } catch {
+      // Key may not exist yet
+    }
   }
 }

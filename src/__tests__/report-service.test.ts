@@ -62,7 +62,6 @@ describe("ReportService", () => {
     getAllReports: ReturnType<typeof vi.fn>;
     saveReport: ReturnType<typeof vi.fn>;
     updateReportComments: ReturnType<typeof vi.fn>;
-    deleteReport: ReturnType<typeof vi.fn>;
     removeStaleReports: ReturnType<typeof vi.fn>;
     save: ReturnType<typeof vi.fn>;
   };
@@ -82,13 +81,12 @@ describe("ReportService", () => {
       getAllReports: vi.fn().mockResolvedValue({}),
       saveReport: vi.fn().mockResolvedValue(undefined),
       updateReportComments: vi.fn().mockResolvedValue(undefined),
-      deleteReport: vi.fn().mockResolvedValue(undefined),
       removeStaleReports: vi.fn().mockResolvedValue(0),
       save: vi.fn().mockResolvedValue(undefined),
     };
 
     mockDiscord = {
-      sendReport: vi.fn().mockResolvedValue(undefined),
+      sendReport: vi.fn().mockResolvedValue(true),
     };
 
     service = new ReportService(
@@ -171,6 +169,44 @@ describe("ReportService", () => {
       await service.processReports(true);
 
       expect(mockRepository.removeStaleReports).toHaveBeenCalledWith([]);
+    });
+
+    it("should leave stored state untouched when the API could not be read", async () => {
+      mockApi.getReports.mockResolvedValue(null);
+
+      await service.processReports(true);
+
+      expect(mockRepository.saveReport).not.toHaveBeenCalled();
+      expect(mockRepository.updateReportComments).not.toHaveBeenCalled();
+      expect(mockRepository.removeStaleReports).not.toHaveBeenCalled();
+      expect(mockDiscord.sendReport).not.toHaveBeenCalled();
+    });
+
+    it("should store the first comment on a report that had none", async () => {
+      const existingReport = createMockReport({
+        report_comment: [],
+        latest_report_comment: undefined,
+      });
+      const newReportApi = createMockReportApi();
+
+      mockApi.getReports.mockResolvedValue([newReportApi]);
+      mockRepository.getReport.mockResolvedValue(existingReport);
+
+      await service.processReports(true);
+
+      expect(mockRepository.updateReportComments).toHaveBeenCalledTimes(1);
+      expect(mockRepository.saveReport).not.toHaveBeenCalled();
+    });
+
+    it("should keep the report when the Discord notification fails", async () => {
+      mockApi.getReports.mockResolvedValue([createMockReportApi()]);
+      mockRepository.getReport.mockResolvedValue(null);
+      mockDiscord.sendReport.mockResolvedValue(false);
+
+      await service.processReports(true);
+
+      expect(mockRepository.saveReport).toHaveBeenCalledTimes(1);
+      expect(mockRepository.save).toHaveBeenCalledTimes(1);
     });
 
     it("should handle multiple reports", async () => {

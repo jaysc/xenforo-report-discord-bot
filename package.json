@@ -2,7 +2,7 @@
   "name": "xenforo-report-consumer",
   "version": "1.0.0",
   "description": "A node service that periodically polls a XenForo API to post reports to Discord",
-  "main": "index.js",
+  "main": "dist/index.js",
   "scripts": {
     "build": "rimraf ./dist && tsc",
     "build:tsc": "tsc",

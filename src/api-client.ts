@@ -5,11 +5,13 @@ import { ReportApi } from "./report";
 export interface ApiClientOptions {
   maxRetries?: number;
   retryDelayMs?: number;
+  timeoutMs?: number;
 }
 
 const DEFAULT_OPTIONS: Required<ApiClientOptions> = {
   maxRetries: 3,
   retryDelayMs: 1000,
+  timeoutMs: 10000,
 };
 
 export class ApiClient {
@@ -17,15 +19,25 @@ export class ApiClient {
   private readonly apiKey: string;
   private readonly maxRetries: number;
   private readonly retryDelayMs: number;
+  private readonly timeoutMs: number;
 
   constructor(config: Config, options: ApiClientOptions = {}) {
     this.apiUrl = config.reportApiUrl;
     this.apiKey = config.reportApiKey;
     this.maxRetries = options.maxRetries ?? DEFAULT_OPTIONS.maxRetries;
     this.retryDelayMs = options.retryDelayMs ?? DEFAULT_OPTIONS.retryDelayMs;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_OPTIONS.timeoutMs;
   }
 
-  async getReports(): Promise<ReportApi[]> {
+  /**
+   * Fetch the open reports.
+   *
+   * Returns null when the API could not be read (network error, HTTP error,
+   * or a non-JSON body such as a bot-protection page). Callers must not treat
+   * that as "no reports": stored reports would be deleted and re-notified.
+   * An empty array means the API explicitly reported no open reports.
+   */
+  async getReports(): Promise<ReportApi[] | null> {
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
@@ -33,13 +45,12 @@ export class ApiClient {
         const response = await axios.get(this.apiUrl, {
           headers: {
             "XF-Api-Key": this.apiKey,
+            Accept: "application/json",
           },
+          timeout: this.timeoutMs,
           validateStatus: (status) => {
             // Accept 404 as valid (no reports)
-            if (status === 404) {
-              return true;
-            }
-            return status >= 200 && status < 300;
+            return status === 404 || (status >= 200 && status < 300);
           },
         });
 
@@ -50,8 +61,14 @@ export class ApiClient {
 
         const reports = response.data?.reports;
         if (!Array.isArray(reports)) {
-          console.warn("API response did not contain reports array");
-          return [];
+          const contentType = response.headers?.["content-type"] ?? "unknown";
+          console.error(
+            `API response did not contain a reports array (Content-Type: ${contentType}); treating it as a failed fetch`
+          );
+          if (typeof response.data === "string") {
+            console.error(`Body: ${response.data.slice(0, 200)}`);
+          }
+          return null;
         }
 
         return reports as ReportApi[];
@@ -75,9 +92,9 @@ export class ApiClient {
       }
     }
 
-    // All retries exhausted
+    // All retries exhausted: unknown state, not "no reports"
     console.error("All API retry attempts exhausted");
-    return [];
+    return null;
   }
 
   private isRetryableError(error: unknown): boolean {
