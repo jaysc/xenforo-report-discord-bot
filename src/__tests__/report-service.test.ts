@@ -14,6 +14,7 @@ const createMockConfig = (): Config => ({
   reportApiKey: "test-api-key",
   reportApiUrl: "https://example.com/api/reports/",
   reportUrl: "https://example.com/forums/reports/",
+  reportsDbPath: "reports",
 });
 
 const createMockReportApi = (overrides: Partial<ReportApi> = {}): ReportApi => ({
@@ -63,6 +64,7 @@ describe("ReportService", () => {
     saveReport: ReturnType<typeof vi.fn>;
     updateReportComments: ReturnType<typeof vi.fn>;
     removeStaleReports: ReturnType<typeof vi.fn>;
+    markNotified: ReturnType<typeof vi.fn>;
     save: ReturnType<typeof vi.fn>;
   };
   let mockDiscord: { sendReport: ReturnType<typeof vi.fn> };
@@ -82,6 +84,7 @@ describe("ReportService", () => {
       saveReport: vi.fn().mockResolvedValue(undefined),
       updateReportComments: vi.fn().mockResolvedValue(undefined),
       removeStaleReports: vi.fn().mockResolvedValue(0),
+      markNotified: vi.fn().mockResolvedValue(undefined),
       save: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -107,6 +110,7 @@ describe("ReportService", () => {
 
       expect(mockRepository.saveReport).toHaveBeenCalledTimes(1);
       expect(mockDiscord.sendReport).toHaveBeenCalledTimes(1);
+      expect(mockRepository.markNotified).toHaveBeenCalledTimes(1);
       expect(mockRepository.save).toHaveBeenCalledTimes(1);
     });
 
@@ -198,7 +202,7 @@ describe("ReportService", () => {
       expect(mockRepository.saveReport).not.toHaveBeenCalled();
     });
 
-    it("should keep the report when the Discord notification fails", async () => {
+    it("should not mark notified when the Discord notification fails, so the next poll retries", async () => {
       mockApi.getReports.mockResolvedValue([createMockReportApi()]);
       mockRepository.getReport.mockResolvedValue(null);
       mockDiscord.sendReport.mockResolvedValue(false);
@@ -206,7 +210,57 @@ describe("ReportService", () => {
       await service.processReports(true);
 
       expect(mockRepository.saveReport).toHaveBeenCalledTimes(1);
+      expect(mockRepository.markNotified).not.toHaveBeenCalled();
       expect(mockRepository.save).toHaveBeenCalledTimes(1);
+    });
+
+    it("should retry a failed notification on the next poll and mark it delivered", async () => {
+      const reportApi = createMockReportApi();
+
+      // First poll: send fails, report stored with notified=false.
+      mockApi.getReports.mockResolvedValue([reportApi]);
+      mockRepository.getReport.mockResolvedValue(null);
+      mockDiscord.sendReport.mockResolvedValueOnce(false);
+
+      await service.processReports(true);
+      expect(mockRepository.saveReport).toHaveBeenCalledTimes(1);
+
+      // Second poll: report already stored, still pending, send succeeds.
+      mockRepository.getReport.mockResolvedValue({
+        ...createMockReport(),
+        notified: false,
+      });
+      mockDiscord.sendReport.mockResolvedValueOnce(true);
+
+      await service.processReports(true);
+
+      expect(mockDiscord.sendReport).toHaveBeenCalledTimes(2);
+      expect(mockRepository.markNotified).toHaveBeenCalledTimes(1);
+      expect(mockRepository.markNotified).toHaveBeenCalledWith(1);
+    });
+
+    it("should not re-notify a report that was already delivered", async () => {
+      mockApi.getReports.mockResolvedValue([createMockReportApi()]);
+      mockRepository.getReport.mockResolvedValue({
+        ...createMockReport(),
+        notified: true,
+      });
+
+      await service.processReports(true);
+
+      expect(mockDiscord.sendReport).not.toHaveBeenCalled();
+      expect(mockRepository.markNotified).not.toHaveBeenCalled();
+    });
+
+    it("should not re-notify a pre-existing report without a notified flag", async () => {
+      // Reports persisted before the notified flag existed must not be
+      // re-notified (backward compatibility).
+      mockApi.getReports.mockResolvedValue([createMockReportApi()]);
+      mockRepository.getReport.mockResolvedValue(createMockReport());
+
+      await service.processReports(true);
+
+      expect(mockDiscord.sendReport).not.toHaveBeenCalled();
     });
 
     it("should handle multiple reports", async () => {
@@ -220,6 +274,7 @@ describe("ReportService", () => {
 
       expect(mockRepository.saveReport).toHaveBeenCalledTimes(2);
       expect(mockDiscord.sendReport).toHaveBeenCalledTimes(2);
+      expect(mockRepository.markNotified).toHaveBeenCalledTimes(2);
     });
   });
 });

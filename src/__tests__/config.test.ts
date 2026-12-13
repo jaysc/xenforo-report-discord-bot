@@ -18,6 +18,8 @@ describe("Config", () => {
     delete process.env.DISCORD_REPORT_CHANNEL_ID;
     delete process.env.REPORT_POLL_SECONDS;
     delete process.env.REPORT_API_KEY;
+    delete process.env.REPORTS_DB_PATH;
+    delete process.env.REPORT_URL;
   });
 
   afterEach(() => {
@@ -48,6 +50,7 @@ describe("Config", () => {
         "reportUrl",
         "https://example.com/forums/reports/"
       );
+      expect(config).toHaveProperty("reportsDbPath", "reports");
     });
 
     it("should parse poll interval correctly", async () => {
@@ -90,6 +93,30 @@ describe("Config", () => {
 
       expect(config.pollIntervalMs).toBe(60000);
     });
+
+    it("should use REPORTS_DB_PATH when provided", async () => {
+      process.env.BASE_URL = "https://example.com/";
+      process.env.DISCORD_API_KEY = "test-token";
+      process.env.DISCORD_REPORT_CHANNEL_ID = "123456789";
+      process.env.REPORT_API_KEY = "test-api-key";
+      process.env.REPORTS_DB_PATH = "/data/reports";
+
+      const { config } = await import("../config");
+
+      expect(config.reportsDbPath).toBe("/data/reports");
+    });
+
+    it("should use REPORT_URL when provided", async () => {
+      process.env.BASE_URL = "https://example.com/";
+      process.env.DISCORD_API_KEY = "test-token";
+      process.env.DISCORD_REPORT_CHANNEL_ID = "123456789";
+      process.env.REPORT_API_KEY = "test-api-key";
+      process.env.REPORT_URL = "https://example.com/reports";
+
+      const { config } = await import("../config");
+
+      expect(config.reportUrl).toBe("https://example.com/reports/");
+    });
   });
 
   describe("validation behavior", () => {
@@ -131,6 +158,29 @@ describe("Config", () => {
 
       await expect(import("../config")).rejects.toThrow(
         "Missing required environment variable: REPORT_API_KEY"
+      );
+    });
+
+    it("should throw ConfigurationError when BASE_URL is not a valid URL", async () => {
+      process.env.BASE_URL = "not-a-url";
+      process.env.DISCORD_API_KEY = "test-token";
+      process.env.DISCORD_REPORT_CHANNEL_ID = "123456789";
+      process.env.REPORT_API_KEY = "test-api-key";
+
+      await expect(import("../config")).rejects.toThrow(
+        "Environment variable BASE_URL must be a valid URL"
+      );
+    });
+
+    it("should throw ConfigurationError when REPORT_URL is not a valid URL", async () => {
+      process.env.BASE_URL = "https://example.com/";
+      process.env.DISCORD_API_KEY = "test-token";
+      process.env.DISCORD_REPORT_CHANNEL_ID = "123456789";
+      process.env.REPORT_API_KEY = "test-api-key";
+      process.env.REPORT_URL = "not-a-url";
+
+      await expect(import("../config")).rejects.toThrow(
+        "Environment variable REPORT_URL must be a valid URL"
       );
     });
   });

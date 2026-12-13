@@ -38,6 +38,25 @@ function validatePositiveInteger(key: string, defaultValue?: number): number {
   return parsed;
 }
 
+function validateUrl(key: string, value: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new ConfigurationError(
+      `Environment variable ${key} must be a valid URL, got: ${value}`
+    );
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ConfigurationError(
+      `Environment variable ${key} must use http or https, got: ${value}`
+    );
+  }
+
+  return value;
+}
+
 export interface Config {
   baseUrl: string;
   discordApiKey: string;
@@ -46,11 +65,24 @@ export interface Config {
   reportApiKey: string;
   reportApiUrl: string;
   reportUrl: string;
+  reportsDbPath: string;
 }
 
 function loadConfig(): Config {
-  const baseUrl = validateRequired("BASE_URL").replace(/\/?$/, "/");
+  const baseUrl = validateUrl(
+    "BASE_URL",
+    validateRequired("BASE_URL")
+  ).replace(/\/?$/, "/");
   const pollSeconds = validatePositiveInteger("REPORT_POLL_SECONDS", 60);
+
+  // The report link path is configurable: not every XenForo install lives
+  // under a `/forums/` subpath.
+  const rawReportUrl = process.env.REPORT_URL?.trim();
+  const reportUrl = (
+    rawReportUrl
+      ? validateUrl("REPORT_URL", rawReportUrl)
+      : `${baseUrl}forums/reports/`
+  ).replace(/\/?$/, "/");
 
   return {
     baseUrl,
@@ -59,7 +91,8 @@ function loadConfig(): Config {
     pollIntervalMs: pollSeconds * 1000,
     reportApiKey: validateRequired("REPORT_API_KEY"),
     reportApiUrl: `${baseUrl}api/reports/`,
-    reportUrl: `${baseUrl}forums/reports/`,
+    reportUrl,
+    reportsDbPath: process.env.REPORTS_DB_PATH?.trim() || "reports",
   };
 }
 

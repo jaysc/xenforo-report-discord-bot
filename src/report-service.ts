@@ -1,5 +1,6 @@
 import { ApiClient } from "./api-client";
 import { Config } from "./config";
+import { logger } from "./logger";
 import { mapReport, Report } from "./report";
 import { ReportRepository } from "./report-repository";
 
@@ -36,15 +37,15 @@ export class ReportService {
 
     // A failed fetch is not "no reports": leave stored state untouched.
     if (reportApis === null) {
-      console.warn(
-        `[${new Date().toISOString()}] Skipping report sync: the reports API could not be read`
-      );
+      logger.warn("Skipping report sync: the reports API could not be read");
       return;
     }
 
     const activeIds: string[] = [];
     let newReportCount = 0;
     let hasCommentUpdates = false;
+    let notifiedCount = 0;
+    let failedNotificationCount = 0;
 
     for (const reportApi of reportApis) {
       const report = mapReport(reportApi, this.reportUrl);
@@ -53,39 +54,54 @@ export class ReportService {
       const existingReport = await this.repository.getReport(report.report_id);
 
       if (!existingReport) {
-        await this.repository.saveReport(report);
+        // New to the bot. With notifications enabled, persist it as pending
+        // (notified=false) so a failed send retries on the next poll; during
+        // the initial load (notify=false) mark it handled so pre-existing
+        // reports are never re-notified.
+        await this.repository.saveReport({ ...report, notified: !notify });
         newReportCount++;
-
-        if (notify) {
-          const sent = await this.discord.sendReport(report);
-          if (sent) {
-            console.log(
-              `[${new Date().toISOString()}] Discord message sent - Report #${report.report_id} reported by ${report.latest_report_comment?.username ?? "unknown"}`
-            );
-          } else {
-            console.error(
-              `[${new Date().toISOString()}] Discord notification failed - Report #${report.report_id}`
-            );
-          }
-        }
       } else if (this.hasNewComment(existingReport, report)) {
         await this.repository.updateReportComments(report);
         hasCommentUpdates = true;
       }
+
+      // A report needs a notification when it is brand new, or a previous
+      // delivery attempt failed (notified === false).
+      const pending = !existingReport || existingReport?.notified === false;
+
+      if (notify && pending) {
+        const isRetry = existingReport?.notified === false;
+        const sent = await this.discord.sendReport(report);
+
+        if (sent) {
+          await this.repository.markNotified(report.report_id);
+          notifiedCount++;
+          logger.info(
+            `Discord message sent - Report #${report.report_id}` +
+              (isRetry ? " (retry after earlier failure)" : "")
+          );
+        } else {
+          failedNotificationCount++;
+          logger.error(
+            `Discord notification failed - Report #${report.report_id}` +
+              (isRetry ? " (retry)" : "") +
+              "; will retry on the next poll"
+          );
+        }
+      }
     }
 
-    if (newReportCount > 0 || hasCommentUpdates) {
+    if (newReportCount > 0 || hasCommentUpdates || notifiedCount > 0) {
       await this.repository.save();
     }
 
-    if (newReportCount > 0) {
-      console.log(`Saved ${newReportCount} new reports`);
-    }
-
     const deletedCount = await this.repository.removeStaleReports(activeIds);
-    if (deletedCount > 0) {
-      console.log(`Deleted ${deletedCount} stale reports`);
-    }
+
+    logger.info(
+      `Poll complete - reports=${reportApis.length} new=${newReportCount}` +
+        ` notified=${notifiedCount} failed=${failedNotificationCount}` +
+        ` commentUpdates=${hasCommentUpdates ? 1 : 0} deleted=${deletedCount}`
+    );
   }
 
   private hasNewComment(existingReport: Report, newReport: Report): boolean {

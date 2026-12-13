@@ -14,7 +14,7 @@ async function main(): Promise<void> {
 
   // Initialize data layer
   const api = new ApiClient(config);
-  const repository = new ReportRepository();
+  const repository = new ReportRepository(config.reportsDbPath);
 
   // Initialize service layer
   const service = new ReportService(api, repository, discord, config);

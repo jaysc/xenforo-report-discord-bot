@@ -29,6 +29,8 @@ type report_comment = {
 type Report = ReportApi & {
     report_url: string
     latest_report_comment?: report_comment;
+    /** Whether a Discord notification has been delivered for this report. */
+    notified?: boolean;
 }
 
 type Reports = Record<string, Report>

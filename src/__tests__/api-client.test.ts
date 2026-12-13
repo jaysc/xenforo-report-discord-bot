@@ -24,6 +24,7 @@ const createMockConfig = (): Config => ({
   reportApiKey: "test-api-key",
   reportApiUrl: "https://example.com/api/reports/",
   reportUrl: "https://example.com/forums/reports/",
+  reportsDbPath: "reports",
 });
 
 // Helper to create a proper AxiosError

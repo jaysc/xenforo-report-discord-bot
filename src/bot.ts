@@ -6,6 +6,7 @@ import {
 } from "discord.js";
 import { Config } from "./config";
 import { buildReportEmbed } from "./embed";
+import { logger } from "./logger";
 import { Report } from "./report";
 import { IDiscordBot } from "./report-service";
 
@@ -22,9 +23,31 @@ export class DiscordBot implements IDiscordBot {
   }
 
   async connect(): Promise<void> {
+    // Persistent connection diagnostics: fire for the lifetime of the client so
+    // transient disconnects/reconnects are visible in the logs.
+    this.client.on(Events.ShardError, (error, shardId) => {
+      logger.error(`Discord shard #${shardId} error:`, error);
+    });
+    this.client.on(Events.Error, (error) => {
+      logger.error("Discord client error:", error);
+    });
+    this.client.on(Events.ShardDisconnect, (event, shardId) => {
+      logger.warn(
+        `Discord shard #${shardId} disconnected (code ${event?.code ?? "unknown"})`
+      );
+    });
+    this.client.on(Events.ShardReconnecting, (shardId) => {
+      logger.info(`Discord shard #${shardId} reconnecting`);
+    });
+    this.client.on(Events.ShardResume, (shardId, replayed) => {
+      logger.info(
+        `Discord shard #${shardId} resumed (replayed ${replayed} events)`
+      );
+    });
+
     return new Promise((resolve, reject) => {
       this.client.once(Events.ClientReady, async (c) => {
-        console.log(`Ready! Logged in as ${c.user.tag}`);
+        logger.info(`Ready! Logged in as ${c.user.tag}`);
 
         // Validate and cache the channel
         try {
@@ -33,11 +56,6 @@ export class DiscordBot implements IDiscordBot {
         } catch (error) {
           reject(error);
         }
-      });
-
-      this.client.once(Events.Error, (error) => {
-        console.error("Discord client error:", error);
-        reject(new Error("Failed to connect to Discord"));
       });
 
       this.client.login(this.token).catch(reject);
@@ -76,12 +94,14 @@ export class DiscordBot implements IDiscordBot {
       this.channel = channel as TextChannel;
     }
 
-    console.log(`Validated Discord channel: ${this.channel.name}`);
+    logger.info(`Validated Discord channel: ${this.channel.name}`);
   }
 
   async sendReport(report: Report): Promise<boolean> {
     if (!this.channel) {
-      console.error("Cannot send report: channel not initialized");
+      logger.error(
+        `Cannot send report #${report.report_id}: channel not initialized`
+      );
       return false;
     }
 
@@ -89,13 +109,16 @@ export class DiscordBot implements IDiscordBot {
       await this.channel.send({ embeds: [buildReportEmbed(report)] });
       return true;
     } catch (error) {
-      console.error("Failed to send Discord message:", error);
+      logger.error(
+        `Failed to send Discord message for report #${report.report_id}:`,
+        error
+      );
       return false;
     }
   }
 
   async disconnect(): Promise<void> {
     await this.client.destroy();
-    console.log("Discord client disconnected");
+    logger.info("Discord client disconnected");
   }
 }
