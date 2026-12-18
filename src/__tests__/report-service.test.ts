@@ -65,6 +65,7 @@ describe("ReportService", () => {
     updateReportComments: ReturnType<typeof vi.fn>;
     removeStaleReports: ReturnType<typeof vi.fn>;
     markNotified: ReturnType<typeof vi.fn>;
+    markNotificationPending: ReturnType<typeof vi.fn>;
     save: ReturnType<typeof vi.fn>;
   };
   let mockDiscord: { sendReport: ReturnType<typeof vi.fn> };
@@ -85,6 +86,7 @@ describe("ReportService", () => {
       updateReportComments: vi.fn().mockResolvedValue(undefined),
       removeStaleReports: vi.fn().mockResolvedValue(0),
       markNotified: vi.fn().mockResolvedValue(undefined),
+      markNotificationPending: vi.fn().mockResolvedValue(undefined),
       save: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -126,7 +128,7 @@ describe("ReportService", () => {
       expect(mockRepository.save).toHaveBeenCalledTimes(1);
     });
 
-    it("should update comments without notifying when a new comment is detected", async () => {
+    it("should update comments and notify when a new comment is detected", async () => {
       const existingReport = createMockReport();
       const newReportApi = createMockReportApi({
         report_comment: [
@@ -148,8 +150,109 @@ describe("ReportService", () => {
       await service.processReports(true);
 
       expect(mockRepository.updateReportComments).toHaveBeenCalledTimes(1);
+      expect(mockDiscord.sendReport).toHaveBeenCalledTimes(1);
+      expect(mockRepository.markNotified).toHaveBeenCalledWith(1);
+      expect(mockRepository.save).toHaveBeenCalledTimes(1);
+    });
+
+    it("should not notify for comment updates during the initial load", async () => {
+      const existingReport = createMockReport();
+      const newReportApi = createMockReportApi({
+        report_comment: [
+          ...existingReport.report_comment,
+          {
+            report_id: 1,
+            report_comment_id: 2,
+            comment_date: 1234567900,
+            message: "New comment",
+            username: "AnotherUser",
+            state: "open",
+          },
+        ],
+      });
+
+      mockApi.getReports.mockResolvedValue([newReportApi]);
+      mockRepository.getReport.mockResolvedValue(existingReport);
+
+      await service.processReports(false);
+
+      expect(mockRepository.updateReportComments).toHaveBeenCalledTimes(1);
       expect(mockDiscord.sendReport).not.toHaveBeenCalled();
       expect(mockRepository.save).toHaveBeenCalledTimes(1);
+    });
+
+    it("should retry a failed update notification on the next poll", async () => {
+      const updatedComment = {
+        report_id: 1,
+        report_comment_id: 2,
+        comment_date: 1234567900,
+        message: "New comment",
+        username: "AnotherUser",
+        state: "open",
+      };
+      const newReportApi = createMockReportApi({
+        report_comment: [updatedComment],
+      });
+
+      // First poll: update detected, notification fails and is persisted as pending.
+      mockApi.getReports.mockResolvedValue([newReportApi]);
+      mockRepository.getReport.mockResolvedValue({
+        ...createMockReport(),
+        notified: true,
+      });
+      mockDiscord.sendReport.mockResolvedValueOnce(false);
+
+      await service.processReports(true);
+
+      expect(mockRepository.updateReportComments).toHaveBeenCalledTimes(1);
+      expect(mockDiscord.sendReport).toHaveBeenCalledTimes(1);
+      expect(mockRepository.markNotificationPending).toHaveBeenCalledWith(1);
+      expect(mockRepository.markNotified).not.toHaveBeenCalled();
+      expect(mockRepository.save).toHaveBeenCalledTimes(1);
+
+      // Second poll: comments already stored, still pending -> retry succeeds.
+      mockRepository.getReport.mockResolvedValue({
+        ...createMockReport({
+          report_comment: [updatedComment],
+          latest_report_comment: updatedComment,
+        }),
+        notified: false,
+      });
+      mockDiscord.sendReport.mockResolvedValueOnce(true);
+
+      await service.processReports(true);
+
+      expect(mockDiscord.sendReport).toHaveBeenCalledTimes(2);
+      expect(mockRepository.markNotified).toHaveBeenCalledWith(1);
+    });
+
+    it("should send only one notification when a new comment arrives while a retry is pending", async () => {
+      const existingReport = createMockReport();
+      const updatedApi = createMockReportApi({
+        report_comment: [
+          ...existingReport.report_comment,
+          {
+            report_id: 1,
+            report_comment_id: 2,
+            comment_date: 1234567900,
+            message: "New comment",
+            username: "AnotherUser",
+            state: "open",
+          },
+        ],
+      });
+
+      mockApi.getReports.mockResolvedValue([updatedApi]);
+      mockRepository.getReport.mockResolvedValue({
+        ...existingReport,
+        notified: false,
+      });
+
+      await service.processReports(true);
+
+      expect(mockRepository.updateReportComments).toHaveBeenCalledTimes(1);
+      expect(mockDiscord.sendReport).toHaveBeenCalledTimes(1);
+      expect(mockRepository.markNotified).toHaveBeenCalledWith(1);
     });
 
     it("should not update or notify when report has no changes", async () => {

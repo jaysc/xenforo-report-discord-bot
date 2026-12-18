@@ -87,6 +87,14 @@ export class ReportRepository {
     }
   }
 
+  async markNotificationPending(reportId: number): Promise<void> {
+    const reports = await this.load();
+    const existing = reports[reportId.toString()];
+    if (existing) {
+      existing.notified = false;
+    }
+  }
+
   async removeStaleReports(activeIds: string[]): Promise<number> {
     const reports = await this.load();
     let deletedCount = 0;

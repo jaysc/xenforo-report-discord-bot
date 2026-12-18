@@ -52,25 +52,31 @@ export class ReportService {
       activeIds.push(report.report_id.toString());
 
       const existingReport = await this.repository.getReport(report.report_id);
+      const isNewReport = !existingReport;
+      const hasNewComment =
+        existingReport !== null && this.hasNewComment(existingReport, report);
 
-      if (!existingReport) {
+      if (isNewReport) {
         // New to the bot. With notifications enabled, persist it as pending
         // (notified=false) so a failed send retries on the next poll; during
         // the initial load (notify=false) mark it handled so pre-existing
         // reports are never re-notified.
         await this.repository.saveReport({ ...report, notified: !notify });
         newReportCount++;
-      } else if (this.hasNewComment(existingReport, report)) {
+      } else if (hasNewComment) {
         await this.repository.updateReportComments(report);
         hasCommentUpdates = true;
       }
 
-      // A report needs a notification when it is brand new, or a previous
-      // delivery attempt failed (notified === false).
-      const pending = !existingReport || existingReport?.notified === false;
+      // A report needs a notification when it is brand new, has a new comment
+      // (report update), or a previous delivery attempt failed
+      // (notified === false). An update to a report already awaiting a retry
+      // only needs one message.
+      const pendingRetry = existingReport?.notified === false;
+      const needsNotification = isNewReport || hasNewComment || pendingRetry;
 
-      if (notify && pending) {
-        const isRetry = existingReport?.notified === false;
+      if (notify && needsNotification) {
+        const isRetry = pendingRetry;
         const sent = await this.discord.sendReport(report);
 
         if (sent) {
@@ -78,12 +84,20 @@ export class ReportService {
           notifiedCount++;
           logger.info(
             `Discord message sent - Report #${report.report_id}` +
+              (hasNewComment ? " (update)" : "") +
               (isRetry ? " (retry after earlier failure)" : "")
           );
         } else {
           failedNotificationCount++;
+          // New reports are already stored as pending; for an update to an
+          // already-notified report, persist the failure so the next poll
+          // retries it.
+          if (!isNewReport && !pendingRetry) {
+            await this.repository.markNotificationPending(report.report_id);
+          }
           logger.error(
             `Discord notification failed - Report #${report.report_id}` +
+              (hasNewComment ? " (update)" : "") +
               (isRetry ? " (retry)" : "") +
               "; will retry on the next poll"
           );

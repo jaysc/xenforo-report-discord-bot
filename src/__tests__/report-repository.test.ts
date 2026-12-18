@@ -139,6 +139,17 @@ describe("ReportRepository", () => {
     });
   });
 
+  describe("markNotificationPending", () => {
+    it("should set the notified flag to false on the stored report", async () => {
+      const repository = new ReportRepository(dbPath);
+      await repository.saveReport({ ...createMockReport(1), notified: true });
+      await repository.markNotificationPending(1);
+
+      const stored = await repository.getReport(1);
+      expect(stored?.notified).toBe(false);
+    });
+  });
+
   describe("removeStaleReports", () => {
     it("should remove reports not in activeIds and return the count", async () => {
       const repository = new ReportRepository(dbPath);
